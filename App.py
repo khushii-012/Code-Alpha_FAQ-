@@ -1,13 +1,16 @@
 """
 CodeAlpha_FAQChatbot
 An FAQ chatbot for IT Industry Skills, built with Streamlit.
-Uses NLTK for preprocessing and TF-IDF + cosine similarity for matching.
+Uses NLTK for preprocessing, TF-IDF + cosine similarity for matching,
+and falls back to an AI model (OpenRouter) for questions outside the
+fixed FAQ dataset.
 
 Run with:  streamlit run app.py
 """
 
 import streamlit as st
 from matcher import FAQMatcher
+from ai_fallback import get_ai_answer
 
 # ---------- PAGE CONFIG ----------
 st.set_page_config(
@@ -47,10 +50,9 @@ st.markdown("""
         text-align: center;
         color: #A9887A !important;
         font-size: 0.92rem;
-        margin-bottom: 1.6rem;
+        margin-bottom: 1.2rem;
     }
 
-    /* Chat message bubbles */
     div[data-testid="stChatMessage"] {
         background: #FFFFFF;
         border-radius: 18px;
@@ -72,15 +74,30 @@ st.markdown("""
         font-style: italic;
     }
 
-    .suggestion-chip {
+    .source-badge-faq {
         display: inline-block;
-        background: #FBF0E8;
-        border: 1px solid #F0DDD0;
-        border-radius: 20px;
-        padding: 0.35rem 0.9rem;
-        margin: 0.2rem 0.3rem 0.2rem 0;
-        font-size: 0.82rem;
-        color: #8A6552 !important;
+        background: #E8F0E4;
+        color: #5A7A50 !important;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.15rem 0.6rem;
+        border-radius: 10px;
+        margin-top: 0.4rem;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+    }
+
+    .source-badge-ai {
+        display: inline-block;
+        background: #EFE4F0;
+        color: #7A508A !important;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.15rem 0.6rem;
+        border-radius: 10px;
+        margin-top: 0.4rem;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
     }
 
     div.stButton > button {
@@ -111,7 +128,22 @@ def load_matcher():
 matcher = load_matcher()
 
 # ---------- HEADER ----------
-st.markdown('<div class="hero-title">💬 IT Skills FAQ Bot</div>', unsafe_allow_html=True)
+header_col, clear_col = st.columns([5, 1])
+with header_col:
+    st.markdown('<div class="hero-title">💬 IT Skills FAQ Bot</div>', unsafe_allow_html=True)
+with clear_col:
+    st.write("")
+    if st.button("🔄 Clear Chat"):
+        st.session_state.messages = [
+            {
+                "role": "assistant",
+                "content": "Hi! 👋 Ask me about programming languages, cloud, cybersecurity, data science, career switching, interview prep, and more.",
+                "meta": None,
+                "source": None,
+            }
+        ]
+        st.rerun()
+
 st.markdown('<div class="hero-sub">Ask me anything about skills, careers, and roles in the IT industry.</div>', unsafe_allow_html=True)
 
 # ---------- SESSION STATE FOR CHAT HISTORY ----------
@@ -120,7 +152,8 @@ if "messages" not in st.session_state:
         {
             "role": "assistant",
             "content": "Hi! 👋 Ask me about programming languages, cloud, cybersecurity, data science, career switching, interview prep, and more.",
-            "meta": None
+            "meta": None,
+            "source": None,
         }
     ]
 
@@ -146,38 +179,30 @@ for msg in st.session_state.messages:
         st.write(msg["content"])
         if msg.get("meta"):
             st.markdown(f'<div class="match-meta">{msg["meta"]}</div>', unsafe_allow_html=True)
+        if msg.get("source") == "faq":
+            st.markdown('<div class="source-badge-faq">📚 From FAQ dataset</div>', unsafe_allow_html=True)
+        elif msg.get("source") == "ai":
+            st.markdown('<div class="source-badge-ai">🤖 AI-generated (not in FAQ dataset)</div>', unsafe_allow_html=True)
 
 # ---------- HANDLE INPUT ----------
 user_query = st.chat_input("Type your question here...")
 
-# Sample chip clicks route through the same handling path
 if "pending_query" in st.session_state:
     user_query = st.session_state.pop("pending_query")
 
 if user_query:
-    st.session_state.messages.append({"role": "user", "content": user_query, "meta": None})
+    st.session_state.messages.append({"role": "user", "content": user_query, "meta": None, "source": None})
 
     answer, matched_question, score = matcher.get_best_match(user_query)
 
     if answer:
-        meta = f"Matched: \"{matched_question}\" · similarity {score:.2f}"
-        st.session_state.messages.append({"role": "assistant", "content": answer, "meta": meta})
+        meta = f'Matched: "{matched_question}" · similarity {score:.2f}'
+        st.session_state.messages.append({"role": "assistant", "content": answer, "meta": meta, "source": "faq"})
     else:
-        top_matches = matcher.get_top_matches(user_query, top_n=3)
-        suggestions = "\n".join(f"- {q}" for q, a, s in top_matches if s > 0.05)
-        if suggestions:
-            fallback = (
-                "I'm not confident I have an exact answer for that. Did you mean one of these?\n\n"
-                f"{suggestions}"
-            )
-        else:
-            fallback = (
-                "I don't have an answer for that yet — I'm focused on IT industry skills, "
-                "careers, and technologies. Try rephrasing, or ask about programming languages, "
-                "cloud, cybersecurity, data science, or interview prep."
-            )
-        st.session_state.messages.append({"role": "assistant", "content": fallback, "meta": None})
+        with st.spinner("Not in my FAQ list — checking with AI..."):
+            ai_answer = get_ai_answer(user_query)
+        st.session_state.messages.append({"role": "assistant", "content": ai_answer, "meta": None, "source": "ai"})
 
     st.rerun()
 
-st.markdown('<div class="footer-note">Built for CodeAlpha AI Internship — Task 2: Chatbot for FAQs (NLTK + TF-IDF cosine similarity)</div>', unsafe_allow_html=True)
+st.markdown('<div class="footer-note">Built for CodeAlpha AI Internship — Task 2: Chatbot for FAQs (NLTK + TF-IDF cosine similarity + AI fallback)</div>', unsafe_allow_html=True)

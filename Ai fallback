@@ -1,0 +1,68 @@
+"""
+ai_fallback.py
+Calls OpenRouter's API (free-tier model) to answer questions that don't
+confidently match anything in the fixed FAQ dataset.
+
+This keeps the bot grounded in real FAQs first (fast, free, predictable),
+and only falls back to a general AI model when nothing in the dataset fits.
+
+Requires an OPENROUTER_API_KEY environment variable.
+Get a free key at: https://openrouter.ai/keys
+"""
+
+import os
+import requests
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+MODEL = "mistralai/mistral-7b-instruct:free"
+
+SYSTEM_PROMPT = (
+    "You are a helpful assistant that answers questions about skills, careers, "
+    "and technologies in the IT industry. Keep answers concise (2-4 sentences), "
+    "practical, and focused on IT/tech careers. If a question is completely "
+    "unrelated to IT/tech careers, politely say you can only help with IT "
+    "industry topics."
+)
+
+
+def get_ai_answer(user_query: str) -> str:
+    """
+    Calls OpenRouter's free Mistral-7B-instruct model to answer a question
+    that wasn't confidently matched in the local FAQ dataset.
+    Returns an error-safe string either way (never raises to the UI layer).
+    """
+    api_key = os.environ.get("OPENROUTER_API_KEY")
+
+    if not api_key:
+        return (
+            "AI fallback isn't configured yet. Add an OPENROUTER_API_KEY "
+            "environment variable to enable answers beyond the FAQ dataset."
+        )
+
+    try:
+        response = requests.post(
+            url=OPENROUTER_URL,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": MODEL,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_query},
+                ],
+                "max_tokens": 300,
+            },
+            timeout=15,
+        )
+        response.raise_for_status()
+        data = response.json()
+        return data["choices"][0]["message"]["content"].strip()
+
+    except requests.exceptions.Timeout:
+        return "The AI fallback timed out. Please try again in a moment."
+    except requests.exceptions.RequestException as e:
+        return f"AI fallback request failed: {e}"
+    except (KeyError, IndexError):
+        return "AI fallback returned an unexpected response format."
